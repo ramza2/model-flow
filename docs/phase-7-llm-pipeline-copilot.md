@@ -147,6 +147,31 @@ Generate/Modify != Apply != Save != Publish != Run
 
 New Copilot features, multi-turn chat history, streaming, tool calling, MCP, RAG, embeddings, automatic save/publish/run/deploy, LLM settings UI, new node types, Phase 8 enterprise/scale work, and Phase 9 redesign remain outside the completed Phase 7 scope.
 
+## Post-GA transport hardening (SEC-02B1-H2B-1)
+
+The optional OpenAI-compatible Copilot uses its existing operator-configured
+`MODELFLOW_LLM_API_KEY` or `MODELFLOW_LLM_API_KEY_FILE` (see
+[external secret management](./phase-8d-external-secrets.md)). No separate
+Gateway credential setting, default endpoint, model, client identity header,
+or credential storage is introduced. A ModelOps credential can be supplied
+through the existing file input after separate operator approval, using the
+approved HTTPS Gateway base URL. Valid Gateway bearer credentials identify
+their ClientApp without an additional attribution header. In Gateway OFF mode,
+a request without that header may remain unattributed; this change does not
+claim otherwise.
+
+Provider requests are direct (no ambient HTTP proxy or environment-derived
+TLS settings), use the normal HTTPX TLS verification defaults, and do not
+follow redirects. Install a trusted CA in the runtime trust store if needed;
+do not disable TLS verification. Only 2xx responses proceed to existing
+proposal parsing. Non-2xx, including redirect and authentication errors,
+retain the sanitized Copilot 502 contract; transport timeout remains 504.
+Invalid bearer characters are rejected before a network request. Transport
+and JSON decoder exception chains are suppressed in the outward traceback.
+The existing draft-only, project authorization, audit, and bounded
+structure-repair behavior is unchanged. No real credential issuance, live
+AI call, deployment, or Gateway mode change is part of this source change.
+
 ## Final status
 
 ```text

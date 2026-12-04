@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import secrets
+import traceback
 from typing import Any, Callable
 
 import httpx
@@ -550,6 +551,86 @@ def test_provider_timeout_and_http_errors_sanitized(monkeypatch):
         )
     assert "secret-test-key" not in str(failed.value)
     assert "boom" not in str(failed.value).lower()
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308, 401, 403, 503])
+def test_provider_non_success_cannot_return_a_draft_or_follow_redirect(status):
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        # Even a syntactically valid proposal on non-2xx is not success.
+        return httpx.Response(
+            status,
+            headers={"Location": "https://other.example.invalid/v1/chat/completions"},
+            json=_provider_response(_forecast_graph(1, 1)),
+        )
+
+    with pytest.raises(copilot.CopilotProviderError) as exc:
+        copilot.call_chat_completions(
+            messages=[{"role": "user", "content": "synthetic"}],
+            config=_llm_settings(llm_base_url="https://llm.example.invalid/v1"),
+            transport=_mock_transport(handler),
+        )
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://llm.example.invalid/v1/chat/completions"
+    assert requests[0].headers["authorization"] == "Bearer secret-test-key"
+    assert str(exc.value) == f"Pipeline Copilot provider returned HTTP {status}."
+    assert exc.value.status_code == 502
+
+
+def test_provider_uses_explicit_direct_transport(monkeypatch):
+    original_client = httpx.Client
+    observed = {}
+
+    def capture_client(*args, **kwargs):
+        observed.update(kwargs)
+        return original_client(*args, **kwargs)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer secret-test-key"
+        return httpx.Response(200, json=_provider_response(_forecast_graph(1, 1)))
+
+    monkeypatch.setattr(httpx, "Client", capture_client)
+    assert copilot.call_chat_completions(
+        messages=[{"role": "user", "content": "synthetic"}],
+        config=_llm_settings(),
+        transport=_mock_transport(handler),
+    )
+    assert observed["trust_env"] is False
+    assert observed["follow_redirects"] is False
+
+
+@pytest.mark.parametrize("error_type", [httpx.ConnectError, httpx.ReadTimeout])
+def test_provider_transport_traceback_does_not_expose_credential(error_type):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise error_type("synthetic-private-error secret-test-key", request=request)
+
+    with pytest.raises(copilot.CopilotError) as exc:
+        copilot.call_chat_completions(
+            messages=[{"role": "user", "content": "synthetic"}],
+            config=_llm_settings(),
+            transport=_mock_transport(handler),
+        )
+    rendered = "".join(traceback.format_exception(exc.value))
+    assert "secret-test-key" not in rendered
+    assert "synthetic-private-error" not in rendered
+    assert exc.value.__cause__ is None
+    assert exc.value.__suppress_context__
+
+
+@pytest.mark.parametrize("key", ["bad key", "bad\nkey", "bad\rkey", "bad\x00key", "한글"])
+def test_provider_rejects_invalid_bearer_before_network(key):
+    def handler(_request: httpx.Request) -> httpx.Response:
+        pytest.fail("Invalid bearer reached transport")
+
+    with pytest.raises(copilot.CopilotProviderError) as exc:
+        copilot.call_chat_completions(
+            messages=[{"role": "user", "content": "synthetic"}],
+            config=_llm_settings(llm_api_key=key),
+            transport=_mock_transport(handler),
+        )
+    assert str(exc.value) == "Pipeline Copilot provider credential is invalid."
 
 
 def test_malformed_provider_envelope_fail_closed(monkeypatch):
