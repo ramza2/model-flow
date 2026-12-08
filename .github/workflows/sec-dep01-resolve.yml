@@ -28,14 +28,14 @@ jobs:
           const fs = require('fs');
           const p = JSON.parse(fs.readFileSync('package.json'));
           if (p.dependencies['react-router-dom'] !== '^6.30.4') throw Error('Unexpected router baseline');
-          p.dependencies['react-router-dom'] = '7.18.3';
+          p.dependencies['react-router-dom'] = '7.18.7';
           p.overrides['cross-spawn'] = '7.1.1';
           fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
           JS
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           node <<'JS'
           const p = require('./package-lock.json').packages;
-          const expected = {'react-router-dom':'7.18.3','react-router':'7.18.3','cross-spawn':'7.1.1'};
+          const expected = {'react-router-dom':'7.18.7','react-router':'7.18.7','cross-spawn':'7.1.1'};
           for (const [name, version] of Object.entries(expected)) {
             if (p['node_modules/' + name]?.version !== version) throw Error('Unexpected resolved ' + name);
             console.log(name + '=' + version);
