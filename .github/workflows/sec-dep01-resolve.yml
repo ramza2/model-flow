@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: "22"
@@ -20,7 +21,9 @@ jobs:
         working-directory: frontend
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = '196dc4869e4d7435f2ca7b68204593d43adb576f'
+          git merge-base --is-ancestor '196dc4869e4d7435f2ca7b68204593d43adb576f' HEAD
+          test -z "$(git diff --name-only '196dc4869e4d7435f2ca7b68204593d43adb576f' HEAD -- frontend)"
+          mkdir -p /tmp/sec-dep01-candidate
           node <<'JS'
           const fs = require('fs');
           const p = JSON.parse(fs.readFileSync('package.json'));
@@ -43,6 +46,7 @@ jobs:
           git diff -- package.json package-lock.json > /tmp/sec-dep01-candidate/frontend.patch
           cp package.json package-lock.json /tmp/sec-dep01-candidate/
           git diff --stat
+          git diff -- package.json package-lock.json
           # Save the scanner's actual result even if the candidate is still blocked.
           set +e
           npm audit --package-lock-only --audit-level=high --json > /tmp/sec-dep01-candidate/npm-audit.json
