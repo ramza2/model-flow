@@ -1,0 +1,43 @@
+name: ModelFlow isolated MLflow 3.17.2 to 3.18.0 upgrade
+on:
+  push:
+    branches: [tools/sec02b1h2b1-r4a-mlflow-upgrade]
+permissions:
+  contents: read
+jobs:
+  isolated-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm exact source and isolated runner
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '6aae379faf5495bcd3b0c1bbfcc5e5070934379b'
+          test "${GITHUB_ACTIONS}" = true
+          test "${RUNNER_ENVIRONMENT}" = github-hosted
+          test "$(git diff --name-only HEAD^ HEAD | sort)" = "$(printf '%s\n' .github/workflows/sec02b1h2b1-r4a.yml scripts/sec02b1h2b1-r4a-upgrade.sh | sort)"
+          bash -n scripts/sec02b1h2b1-r4a-upgrade.sh
+          docker version
+          test -z "$(docker ps -q)"
+      - name: Build existing pinned MinIO fixture
+        run: docker build -t modelflow/minio:RELEASE.2025-10-15T17-29-55Z infra/minio
+      - name: Verify old data and new writes after direct upgrade
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/verify
+          bash scripts/sec02b1h2b1-r4a-upgrade.sh 2>&1 | tee artifacts/verify/sec02b1h2b1-r4a.log
+          grep -Fx 'MODELFLOW_SEC02B1H2B1R4A_SYNTHETIC_UPGRADE_PASS' artifacts/verify/sec02b1h2b1-r4a.log
+          test -z "$(docker ps -aq --filter name=mf-mlu-)"
+          test -z "$(docker network ls -q --filter name=mf-mlflow-upgrade-)"
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: mlflow-3172-3180-upgrade
+          path: artifacts/verify/
+          if-no-files-found: warn
+          retention-days: 14
