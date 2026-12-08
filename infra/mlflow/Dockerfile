@@ -1,3 +1,3 @@
-ARG MLFLOW_VERSION=v3.17.2
+ARG MLFLOW_VERSION=v3.18.0
 FROM ghcr.io/mlflow/mlflow:${MLFLOW_VERSION}
 RUN pip install --no-cache-dir psycopg2-binary boto3
