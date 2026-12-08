@@ -1,0 +1,60 @@
+name: SEC-DEP01 candidate lock resolution
+on:
+  push:
+    branches: [tools/sec-dep01-lock-resolve]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: "22"
+      - name: Resolve narrowly scoped candidate
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '196dc4869e4d7435f2ca7b68204593d43adb576f'
+          node <<'JS'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('package.json'));
+          if (p.dependencies['react-router-dom'] !== '^6.30.4') throw Error('Unexpected router baseline');
+          p.dependencies['react-router-dom'] = '7.18.3';
+          p.overrides['cross-spawn'] = '7.1.1';
+          fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          JS
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node <<'JS'
+          const p = require('./package-lock.json').packages;
+          const expected = {'react-router-dom':'7.18.3','react-router':'7.18.3','cross-spawn':'7.1.1'};
+          for (const [name, version] of Object.entries(expected)) {
+            if (p['node_modules/' + name]?.version !== version) throw Error('Unexpected resolved ' + name);
+            console.log(name + '=' + version);
+          }
+          JS
+          git diff --check
+          mkdir -p /tmp/sec-dep01-candidate
+          git diff -- package.json package-lock.json > /tmp/sec-dep01-candidate/frontend.patch
+          cp package.json package-lock.json /tmp/sec-dep01-candidate/
+          git diff --stat
+          # Save the scanner's actual result even if the candidate is still blocked.
+          set +e
+          npm audit --package-lock-only --audit-level=high --json > /tmp/sec-dep01-candidate/npm-audit.json
+          rc=$?
+          set -e
+          echo "$rc" > /tmp/sec-dep01-candidate/audit-exit.txt
+          exit "$rc"
+      - name: Upload exact resolver evidence
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: sec-dep01-lock-candidate
+          path: /tmp/sec-dep01-candidate/
+          if-no-files-found: error
+          retention-days: 7
