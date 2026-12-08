@@ -1219,6 +1219,10 @@ def call_chat_completions(
     headers = {"Content-Type": "application/json"}
     api_key = str(cfg.llm_api_key or "").strip()
     if api_key:
+        # A bearer is an ASCII wire credential, not arbitrary header text.
+        # Reject invalid values before HTTPX can expose them in an exception.
+        if any(not 33 <= ord(char) <= 126 for char in api_key):
+            raise CopilotProviderError("Pipeline Copilot provider credential is invalid.")
         headers["Authorization"] = f"Bearer {api_key}"
     body = {
         "model": str(cfg.llm_model).strip(),
@@ -1227,21 +1231,26 @@ def call_chat_completions(
     }
     timeout = float(cfg.llm_timeout_seconds or 60.0)
     try:
-        with httpx.Client(timeout=timeout, transport=transport) as client:
+        # Credentials belong only to the explicitly configured provider.
+        # Do not follow redirects or inherit ambient proxy settings.
+        with httpx.Client(
+            timeout=timeout, transport=transport,
+            trust_env=False, follow_redirects=False,
+        ) as client:
             response = client.post(url, headers=headers, json=body)
-    except httpx.TimeoutException as exc:
-        raise CopilotTimeoutError() from exc
-    except httpx.HTTPError as exc:
-        raise CopilotProviderError("Pipeline Copilot provider is unreachable.") from exc
+    except httpx.TimeoutException:
+        raise CopilotTimeoutError() from None
+    except (httpx.HTTPError, httpx.InvalidURL):
+        raise CopilotProviderError("Pipeline Copilot provider is unreachable.") from None
 
-    if response.status_code >= 400:
+    if not 200 <= response.status_code < 300:
         raise CopilotProviderError(
             f"Pipeline Copilot provider returned HTTP {response.status_code}."
         )
     try:
         payload = response.json()
-    except ValueError as exc:
-        raise CopilotProviderError("Provider response is not valid JSON.") from exc
+    except ValueError:
+        raise CopilotProviderError("Provider response is not valid JSON.") from None
     if not isinstance(payload, dict):
         raise CopilotProviderError("Provider response envelope is invalid.")
     choices = payload.get("choices")
